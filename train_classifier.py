@@ -91,6 +91,7 @@ def main():
     # ===== 3. 初始化模型 =====
     config = DiTConfig(vocab_size=len(tokenizer), max_position_embeddings=256, num_labels=2)
     model = DiTForSequenceClassification(config).to(device)
+    model.save_pretrained(f"{save_dir}/base") #每个epoch保存ckpt
 
     # ===== 4. 优化器 & 学习率调度 =====
     # scheduler和lr的配置, 注意lr设为3e-4的话，第一个epoch会崩
