@@ -29,12 +29,23 @@ def chat():
         else:
             prompt = torch.cat([prompt, input_ids[:, 1:]], dim=1)
 
-        out = generate(model, prompt, steps=steps, gen_length=gen_length, block_length=32, temperature=0., cfg_scale=0., remasking='low_confidence')
+        out, order = generate(model, prompt, steps=steps, gen_length=gen_length, block_length=32, temperature=0., cfg_scale=0., remasking='low_confidence')
 
-        answer = tokenizer.batch_decode(out[:, prompt.shape[1]:], skip_special_tokens=True)[0]
+        answer = tokenizer.batch_decode(out[:, prompt.shape[1]:], skip_special_tokens=False)[0]
         print(f"Bot's reply: {answer}")
 
-        # remove the <EOS>
+        # 将生成部分的 token 取出
+        tokens = out[0, prompt.shape[1]:].tolist()
+
+        # 根据 order 重新排列 token id
+        tokens_reordered = [tokens[pos] for pos in order if 0 <= pos < len(tokens)]
+
+        # 解码重新排列后的 token
+        text_reordered = tokenizer.decode(tokens_reordered, skip_special_tokens=False)
+        print(f"text_reordered: {text_reordered}")
+        print(f"order: {order}")
+        
+        # remove the <EOS>   <|endoftext|>
         prompt = out[out != 126081].unsqueeze(0)
         conversation_num += 1
         print('-----------------------------------------------------------------------')

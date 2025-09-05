@@ -14,7 +14,7 @@ def add_gumbel_noise(logits, temperature):
     if temperature == 0:
         return logits
     logits = logits.to(torch.float64)
-    noise = torch.rand_like(logits, dtype=torch.float64)
+    noise = torch.rand_like(logits, dtype=torch.float64) 
     gumbel_noise = (- torch.log(noise)) ** temperature
     return logits.exp() / gumbel_noise
 
@@ -57,6 +57,7 @@ def generate(model, prompt, steps=128, gen_length=128, block_length=128, tempera
     '''
     x = torch.full((1, prompt.shape[1] + gen_length), mask_id, dtype=torch.long).to(model.device)
     x[:, :prompt.shape[1]] = prompt.clone()
+    order=[]
 
     prompt_index = (x != mask_id)
 
@@ -80,6 +81,9 @@ def generate(model, prompt, steps=128, gen_length=128, block_length=128, tempera
                 logits = un_logits + (cfg_scale + 1) * (logits - un_logits)
             else:
                 logits = model(x).logits
+                # 实验一下加attention mask生成结果如何
+                # attn_mask = (x != mask_id).long()
+                # logits = model(x, attention_mask=attn_mask).logits
 
             logits_with_noise = add_gumbel_noise(logits, temperature=temperature)
             x0 = torch.argmax(logits_with_noise, dim=-1) # b, l
@@ -102,9 +106,10 @@ def generate(model, prompt, steps=128, gen_length=128, block_length=128, tempera
             for j in range(confidence.shape[0]):
                 _, select_index = torch.topk(confidence[j], k=num_transfer_tokens[j, i])
                 transfer_index[j, select_index] = True
+                order.append(select_index[0].cpu().numpy().item() - prompt.shape[1])
             x[transfer_index] = x0[transfer_index]
 
-    return x
+    return x, order
 
 
 def main():
@@ -112,9 +117,10 @@ def main():
 
     model = AutoModel.from_pretrained('GSAI-ML/LLaDA-8B-Instruct', trust_remote_code=True, torch_dtype=torch.bfloat16).to(device).eval()
     tokenizer = AutoTokenizer.from_pretrained('GSAI-ML/LLaDA-8B-Instruct', trust_remote_code=True)
+    print(model.config)
 
-    prompt = "Lily can run 12 kilometers per hour for 4 hours. After that, she runs 6 kilometers per hour. How many kilometers can she run in 8 hours?"
-
+    # prompt = "Lily can run 12 kilometers per hour for 4 hours. After that, she runs 6 kilometers per hour. How many kilometers can she run in 8 hours?"
+    prompt = input("请输入你的问题：\n")  # 修改为从命令行输入
     # Add special tokens for the Instruct model. The Base model does not require the following two lines.
     m = [{"role": "user", "content": prompt}, ]
     prompt = tokenizer.apply_chat_template(m, add_generation_prompt=True, tokenize=False)
@@ -122,9 +128,22 @@ def main():
     input_ids = tokenizer(prompt)['input_ids']
     input_ids = torch.tensor(input_ids).to(device).unsqueeze(0)
 
-    out = generate(model, input_ids, steps=128, gen_length=128, block_length=32, temperature=0., cfg_scale=0., remasking='low_confidence')
-    print(tokenizer.batch_decode(out[:, input_ids.shape[1]:], skip_special_tokens=True)[0])
+    out, order = generate(model, input_ids, steps=128, gen_length=128, block_length=32, temperature=0., cfg_scale=0., remasking='low_confidence')
 
+    # 原始生成文本
+    result_text = tokenizer.decode(out[0, input_ids.shape[1]:], skip_special_tokens=False)
+    print(f"最终输出: {result_text}")
+
+    # 将生成部分的 token 取出
+    tokens = out[0, input_ids.shape[1]:].tolist()
+
+    # 根据 order 重新排列 token id
+    tokens_reordered = [tokens[pos] for pos in order if 0 <= pos < len(tokens)]
+
+    # 解码重新排列后的 token
+    text_reordered = tokenizer.decode(tokens_reordered, skip_special_tokens=False)
+    print(f"text_reordered: {text_reordered}")
+    print(f"order: {order}")
 
 if __name__ == '__main__':
     main()
